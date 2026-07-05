@@ -16,6 +16,9 @@ export interface GameState {
     yearsCompleted: number;
     loan?: { amount: number; interestRate: number; };
     gpaHistory: number[];
+    studiedThisYear?: boolean;
+    lastExamScore?: number; // 0-5 correct answers from last exam
+    lastExamPassed?: boolean;
   };
   career: {
     currentJob?: Job;

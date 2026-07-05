@@ -25,7 +25,9 @@ export type GameAction =
   | { type: 'QUIT_JOB' }
   | { type: 'ASK_PROMOTION' }
   | { type: 'START_UNIVERSITY'; payload: { subject: string; paymentMethod: 'parents' | 'loan' | 'cash'; cost: number; parentSuccess?: boolean } }
+  | { type: 'STUDY' }
   | { type: 'ANSWER_MCQ'; payload: { correct: boolean } }
+  | { type: 'CLOSE_MCQ' }
   | { type: 'RESET_GAME' };
 
 const generateId = () => Math.random().toString(36).substr(2, 9);
@@ -191,21 +193,15 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         }
       }
 
-      // Prepare MCQ if in High School or Uni
-      if (education.stage === 'high' || education.stage === 'university') {
-        const possibleQs: MCQQuestion[] = education.stage === 'high'
-          ? HIGH_SCHOOL_MCQ
-          : ((UNI_MCQ as Record<string, MCQQuestion[]>)[education.subject || 'Default'] || (UNI_MCQ as Record<string, MCQQuestion[]>)['Default'] || HIGH_SCHOOL_MCQ);
-        const shuffled = [...possibleQs].sort(() => 0.5 - Math.random());
-        newState.mcqState = {
-          questions: shuffled.slice(0, 5),
-          currentQuestionIndex: 0,
-          correctAnswers: 0,
-          isActive: true
-        };
-      } else {
-        newState.mcqState = undefined;
+      // If the player didn't study this year, GPA drifts down slightly
+      if ((education.stage === 'high' || education.stage === 'university') && !education.studiedThisYear) {
+        character.gpa = Math.max(0, character.gpa - 0.1);
+        newState = addEvent(newState, `I didn't study this year and my grades slipped a bit.`, 'education', '📉');
       }
+
+      // Reset study flag for the new year — MCQ no longer auto-fires
+      education.studiedThisYear = false;
+      newState.mcqState = undefined;
 
       // Family deaths
       relationships.parents.forEach(p => {
@@ -276,6 +272,30 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     case 'CLOSE_YEAR_SUMMARY':
       return { ...state, showYearSummary: false };
 
+    case 'CLOSE_MCQ':
+      return { ...state, mcqState: undefined };
+
+    case 'STUDY': {
+      // Only allowed while in high school or university
+      const { education, character } = state;
+      if (education.stage !== 'high' && education.stage !== 'university') return state;
+      if (education.studiedThisYear) return state; // already studied this year
+
+      const possibleQs: MCQQuestion[] = education.stage === 'high'
+        ? HIGH_SCHOOL_MCQ
+        : ((UNI_MCQ as Record<string, MCQQuestion[]>)[education.subject || 'Default'] || (UNI_MCQ as Record<string, MCQQuestion[]>)['Default'] || HIGH_SCHOOL_MCQ);
+      const shuffled = [...possibleQs].sort(() => 0.5 - Math.random());
+      return {
+        ...state,
+        mcqState: {
+          questions: shuffled.slice(0, 5),
+          currentQuestionIndex: 0,
+          correctAnswers: 0,
+          isActive: true
+        }
+      };
+    }
+
     case 'ANSWER_MCQ': {
       if (!state.mcqState) return state;
       const { correct } = action.payload;
@@ -284,18 +304,40 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       newMcq.currentQuestionIndex += 1;
 
       let newGpa = state.character.gpa;
+      let newEducation = { ...state.education };
+      let newChar = { ...state.character };
+
       if (newMcq.currentQuestionIndex >= newMcq.questions.length) {
         newMcq.isActive = false;
+        const score = newMcq.correctAnswers; // out of 5
+        const passed = score >= 3; // 3/5 = 60% ≥ 50% threshold → pass
+
+        // GPA change based on score
         let gpaChange = 0;
-        if (newMcq.correctAnswers >= 4) gpaChange = 0.2;
-        else if (newMcq.correctAnswers === 3) gpaChange = 0;
-        else gpaChange = -0.2;
+        if (score === 5)      gpaChange =  0.3;  // perfect
+        else if (score === 4) gpaChange =  0.15; // great
+        else if (score === 3) gpaChange =  0.05; // just passed
+        else if (score === 2) gpaChange = -0.2;  // fail
+        else if (score === 1) gpaChange = -0.35; // bad fail
+        else                  gpaChange = -0.5;  // complete fail
+
         newGpa = Math.max(0, Math.min(4.0, state.character.gpa + gpaChange));
+        newEducation = {
+          ...newEducation,
+          studiedThisYear: true,
+          lastExamScore: score,
+          lastExamPassed: passed,
+        };
+
+        // Happiness bump/drop based on result
+        if (passed) newChar.happiness = Math.min(100, newChar.happiness + (score >= 4 ? 10 : 5));
+        else        newChar.happiness = Math.max(0,   newChar.happiness - 10);
       }
 
       return {
         ...state,
-        character: { ...state.character, gpa: newGpa },
+        character: { ...newChar, gpa: newGpa },
+        education: newEducation,
         mcqState: newMcq
       };
     }
