@@ -1,0 +1,27 @@
+kind = "web"
+previewPath = "/"
+title = "Life Simulator"
+version = "1.0.0"
+id = "artifacts/life-sim"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 22164
+
+[services.development]
+run = "pnpm --filter @workspace/life-sim run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/life-sim", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/life-sim/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "22164"
+BASE_PATH = "/"
